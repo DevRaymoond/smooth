@@ -96,7 +96,7 @@ impl Sampler {
         if !gpu {
             self.gpu = None;
         }
-        let gpu = gpu.then(|| self.gpu.get_or_insert_with(Gpu::open).as_ref().and_then(Gpu::read)).flatten();
+        let gpu = gpu.then(|| self.gpu.get_or_insert_with(Gpu::open).as_mut().and_then(Gpu::read)).flatten();
         Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, gpu, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up }
     }
 
@@ -184,11 +184,12 @@ fn process_cpu(old: Option<(u64, u64)>, created: u64, used: u64, dt: u64) -> f32
 struct Gpu {
     query: PDH_HQUERY,
     counter: PDH_HCOUNTER,
+    last: Option<(Instant, Option<f32>)>,
 }
 
 impl Gpu {
     fn open() -> Option<Gpu> {
-        let mut g = Gpu { query: Default::default(), counter: Default::default() };
+        let mut g = Gpu { query: Default::default(), counter: Default::default(), last: None };
         unsafe {
             if PdhOpenQueryW(PCWSTR::null(), 0, &mut g.query) != 0 {
                 return None;
@@ -199,7 +200,19 @@ impl Gpu {
         }
     }
 
-    fn read(&self) -> Option<f32> {
+    /// Two looks in quick succession, as when the bar starts, give a rate over next to no time: the last figure stands.
+    fn read(&mut self) -> Option<f32> {
+        match self.last {
+            Some((at, v)) if at.elapsed().as_millis() < 200 => v,
+            _ => {
+                let v = self.collect();
+                self.last = Some((Instant::now(), v));
+                v
+            }
+        }
+    }
+
+    fn collect(&self) -> Option<f32> {
         unsafe {
             if PdhCollectQueryData(self.query) != 0 {
                 return None;
