@@ -55,17 +55,17 @@ fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
 }
 
 /// The load now, and over the last readings.
-fn load(ui: &mut Ui, a: &mut Rect, now: f32, past: &VecDeque<f32>) {
+fn load(ui: &mut Ui, a: &mut Rect, now: Option<f32>, past: &VecDeque<f32>) {
     let c = ui.c;
     let mut r = a.cut_top(80.0);
     ui.card(r);
     r = r.inset(14.0, 12.0);
-    ui.text(&percent(now), r.cut_left(86.0), 26.0, 600, c.text);
+    ui.text(&reading(now), r.cut_left(86.0), 26.0, 600, c.text);
     let mut h: Vec<f32> = past.iter().copied().collect();
     while h.len() < 60 {
         h.insert(0, 0.0);
     }
-    ui.p.chart(r, &h, 2.0, load_color(&c, now), true);
+    ui.p.chart(r, &h, 2.0, load_color(&c, now.unwrap_or(0.0)), true);
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {
@@ -93,7 +93,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Cpu => {
             title(ui, &mut a, tr("Processor"), "");
-            load(ui, &mut a, st.stats.cpu, &st.cpu);
+            load(ui, &mut a, Some(st.stats.cpu), &st.cpu);
             a.cut_top(12.0);
             top(ui, a, false);
         }

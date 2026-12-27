@@ -26,8 +26,9 @@ pub struct Disk {
 pub struct Stats {
     /// 0–1.
     pub cpu: f32,
-    /// 0–1, the busiest engine of any graphics card.
-    pub gpu: f32,
+    /// 0–1, the busiest engine of any graphics card. `None` while there is no reading: not asked for, the first look,
+    /// or a computer without these counters.
+    pub gpu: Option<f32>,
     pub mem_used: u64,
     pub mem_total: u64,
     pub disks: Vec<Disk>,
@@ -52,7 +53,8 @@ pub struct Sampler {
     per_process: HashMap<u32, (u64, u64)>,
     process_total: u64,
     top_at: Option<Instant>,
-    gpu: Option<Gpu>,
+    /// `Some(None)`: the counters could not be opened, and are not tried again while they stay wanted.
+    gpu: Option<Option<Gpu>>,
 }
 
 fn ft(t: FILETIME) -> u64 {
@@ -93,10 +95,8 @@ impl Sampler {
         }
         if !gpu {
             self.gpu = None;
-        } else if self.gpu.is_none() {
-            self.gpu = Gpu::open();
         }
-        let gpu = self.gpu.as_ref().map_or(0.0, Gpu::read);
+        let gpu = gpu.then(|| self.gpu.get_or_insert_with(Gpu::open).as_ref().and_then(Gpu::read)).flatten();
         Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, gpu, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up }
     }
 
@@ -199,20 +199,20 @@ impl Gpu {
         }
     }
 
-    fn read(&self) -> f32 {
+    fn read(&self) -> Option<f32> {
         unsafe {
             if PdhCollectQueryData(self.query) != 0 {
-                return 0.0;
+                return None;
             }
             let (mut size, mut count) = (0u32, 0u32);
             if PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, &mut size, &mut count, None) != PDH_MORE_DATA {
-                return 0.0;
+                return None;
             }
             // Items are followed by their names in the same block, which has to be aligned for the items.
             let mut block = vec![0u64; (size as usize).div_ceil(8)];
             let items = block.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
             if PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, &mut size, &mut count, Some(items)) != 0 {
-                return 0.0;
+                return None;
             }
             let items = std::slice::from_raw_parts(items, count as usize);
             busiest(items.iter().filter(|i| i.FmtValue.CStatus <= 1).map(|i| (i.szName.to_string().unwrap_or_default(), i.FmtValue.Anonymous.doubleValue)))
@@ -230,14 +230,14 @@ impl Drop for Gpu {
 
 /// There is one counter per process and engine, named `pid_…_luid_…_phys_0_eng_3_engtype_3D`. As in Task Manager, the
 /// processes of one engine add up, and the busiest engine stands for the whole.
-fn busiest(items: impl Iterator<Item = (String, f64)>) -> f32 {
+fn busiest(items: impl Iterator<Item = (String, f64)>) -> Option<f32> {
     let mut engines: HashMap<String, f64> = HashMap::new();
     for (name, percent) in items {
         if let Some(at) = name.find("luid_") {
             *engines.entry(name[at..].to_owned()).or_default() += percent;
         }
     }
-    (engines.into_values().fold(0.0, f64::max) / 100.0).clamp(0.0, 1.0) as f32
+    engines.into_values().reduce(f64::max).map(|p| (p / 100.0).clamp(0.0, 1.0) as f32)
 }
 
 fn traffic() -> (u64, u64) {
@@ -327,9 +327,18 @@ mod tests {
             ]
             .into_iter(),
         );
-        assert!((v - 0.35).abs() < 1e-6);
-        assert_eq!(busiest(std::iter::empty()), 0.0);
-        assert_eq!(busiest([item("luid_a", 140.0)].into_iter()), 1.0);
+        assert!((v.unwrap() - 0.35).abs() < 1e-6);
+        assert_eq!(busiest(std::iter::empty()), None);
+        assert_eq!(busiest([item("luid_a", 0.0)].into_iter()), Some(0.0));
+        assert_eq!(busiest([item("luid_a", 140.0)].into_iter()), Some(1.0));
+    }
+    #[test]
+    fn counters_that_did_not_open_are_left_alone_until_asked_for_again() {
+        let mut s = Sampler { gpu: Some(None), ..Default::default() };
+        assert_eq!(s.sample(false, false, true).gpu, None);
+        assert!(matches!(s.gpu, Some(None)));
+        s.sample(false, false, false);
+        assert!(s.gpu.is_none());
     }
     #[test]
     fn process_cpu_ignores_reused_pids_and_clears_state() {
