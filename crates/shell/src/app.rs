@@ -508,6 +508,10 @@ impl App {
             );
         } else if !stats {
             self.cancel(Tick::Stats);
+            // Nobody asks again, so the counters of the graphics card have to be let go here. A bar that only hides keeps them.
+            if !self.st.cfg.bar.order.contains(&Island::Gpu) && self.st.stats.gpu.take().is_some() {
+                let _ = self.to.stats.send(StatsAsk::default());
+            }
         }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
@@ -1005,7 +1009,11 @@ impl App {
             }
             Msg::Stats(s, top) => {
                 st.cpu.push_back(s.cpu);
-                st.gpu.extend(s.gpu);
+                match s.gpu {
+                    Some(v) => st.gpu.push_back(v),
+                    // Not measured for a while: what comes next does not follow on from what was there.
+                    None => st.gpu.clear(),
+                }
                 st.traffic.push_back((s.down as f32, s.up as f32));
                 while st.cpu.len() > 60 {
                     st.cpu.pop_front();

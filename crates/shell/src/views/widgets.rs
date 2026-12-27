@@ -61,10 +61,9 @@ fn load(ui: &mut Ui, a: &mut Rect, now: Option<f32>, past: &VecDeque<f32>) {
     ui.card(r);
     r = r.inset(14.0, 12.0);
     ui.text(&reading(now), r.cut_left(86.0), 26.0, 600, c.text);
-    let mut h: Vec<f32> = past.iter().copied().collect();
-    while h.len() < 60 {
-        h.insert(0, 0.0);
-    }
+    // Grows from the right: what was not measured is left empty.
+    let h: Vec<f32> = past.iter().copied().collect();
+    let r = r.cut_right(r.w * h.len().saturating_sub(1) as f32 / 59.0);
     ui.p.chart(r, &h, 2.0, load_color(&c, now.unwrap_or(0.0)), true);
 }
 
