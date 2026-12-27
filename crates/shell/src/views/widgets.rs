@@ -9,6 +9,7 @@ use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
 use smooth_platform::wins::Win;
+use std::collections::VecDeque;
 
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
@@ -28,6 +29,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
+            Island::Gpu => (340.0, PAD * 2.0 + 30.0 + 80.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
@@ -50,6 +52,20 @@ fn title(ui: &mut Ui, a: &mut Rect, s: &str, right: &str) {
     let w = ui.p.measure(right, 12.5, 400) + 4.0;
     ui.right(right, h.cut_right(w), 12.5, 400, ui.c.dim);
     ui.text(s, h, 15.0, 600, ui.c.text);
+}
+
+/// The load now, and over the last readings.
+fn load(ui: &mut Ui, a: &mut Rect, now: f32, past: &VecDeque<f32>) {
+    let c = ui.c;
+    let mut r = a.cut_top(80.0);
+    ui.card(r);
+    r = r.inset(14.0, 12.0);
+    ui.text(&percent(now), r.cut_left(86.0), 26.0, 600, c.text);
+    let mut h: Vec<f32> = past.iter().copied().collect();
+    while h.len() < 60 {
+        h.insert(0, 0.0);
+    }
+    ui.p.chart(r, &h, 2.0, load_color(&c, now), true);
 }
 
 pub fn draw(ui: &mut Ui, w: &What) {
@@ -77,17 +93,13 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Cpu => {
             title(ui, &mut a, tr("Processor"), "");
-            let mut r = a.cut_top(80.0);
+            load(ui, &mut a, st.stats.cpu, &st.cpu);
             a.cut_top(12.0);
-            ui.card(r);
-            r = r.inset(14.0, 12.0);
-            ui.text(&percent(st.stats.cpu), r.cut_left(86.0), 26.0, 600, c.text);
-            let mut h: Vec<f32> = st.cpu.iter().copied().collect();
-            while h.len() < 60 {
-                h.insert(0, 0.0);
-            }
-            ui.p.chart(r, &h, 2.0, load_color(&c, st.stats.cpu), true);
             top(ui, a, false);
+        }
+        Island::Gpu => {
+            title(ui, &mut a, tr("Graphics card"), "");
+            load(ui, &mut a, st.stats.gpu, &st.gpu);
         }
         Island::Network => {
             title(ui, &mut a, tr("Network"), if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name });

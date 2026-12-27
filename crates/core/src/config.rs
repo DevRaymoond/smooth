@@ -49,6 +49,10 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+choice!(
+    /// What the processor island shows: a graph beside the number, or only the icon and the number.
+    CpuShows { Graph, Number }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -97,6 +101,7 @@ pub enum Island {
     Apps,
     Memory,
     Cpu,
+    Gpu,
     Disk,
     Network,
     Ai,
@@ -114,6 +119,7 @@ impl Island {
         Island::Apps,
         Island::Memory,
         Island::Cpu,
+        Island::Gpu,
         Island::Disk,
         Island::Network,
         Island::Ai,
@@ -199,6 +205,7 @@ pub struct Bar {
     pub middle_click_closes: bool,
     pub labels: bool,
     pub disk: DiskShows,
+    pub cpu: CpuShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -351,6 +358,7 @@ impl Default for Bar {
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,
+            cpu: CpuShows::Graph,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
@@ -488,6 +496,14 @@ mod tests {
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
         assert!(!saved.bar.magnify);
+    }
+
+    #[test]
+    fn processor_keeps_its_graph_unless_told_otherwise() {
+        assert_eq!(Config::parse("").bar.cpu, CpuShows::Graph);
+        let c = Config::parse("[bar]\ncpu = \"number\"\norder = [\"gpu\"]\n");
+        assert_eq!(c.bar.cpu, CpuShows::Number);
+        assert!(c.bar.order.contains(&Island::Gpu));
     }
 
     #[test]
